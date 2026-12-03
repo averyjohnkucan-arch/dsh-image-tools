@@ -28,6 +28,22 @@ test('resumes partial downloads and rejects wrong content without publishing a f
  const bad=await fixture(t,async()=>new Response(Buffer.alloc(bytes.length)));
  await bad.models.action('recommendedDownload',{id:'sample'});assert.equal((await settled(bad.models)).status,'failed');await assert.rejects(readFile(join(bad.root,'downloads/sample/weights.gguf')), {code:'ENOENT'});
 });
+test('retries a lost connection from the saved offset without double-counting download progress',async t=>{
+ let requests=0;
+ const {models}=await fixture(t,async(_url,{headers})=>{
+  if(++requests===1)return {ok:true,status:200,body:(async function*(){
+   yield bytes.subarray(0,6);
+   throw TypeError('terminated');
+  })()};
+  assert.equal(headers.Range,'bytes=6-');
+  return new Response(bytes.subarray(6),{status:206,headers:{'content-range':`bytes 6-${bytes.length-1}/${bytes.length}`}});
+ });
+ await models.action('recommendedDownload',{id:'sample'});
+ const job=await settled(models);
+ assert.equal(job.status,'complete');
+ assert.equal(job.received,bytes.length);
+ assert.deepEqual(await readFile(job.paths[0].path),bytes);
+});
 test('refuses mutable revisions, path traversal, symlink destinations, and local-only artifacts',async t=>{
  for(const override of [{revision:'main'},{target:'../escape'},{downloadable:false}]){
   const{models}=await fixture(t,async()=>{throw Error('network must not run');},override);

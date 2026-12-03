@@ -11,11 +11,11 @@ With Harness stopped, run the commands below from Bash. Use the same `DSH_HOME` 
 ```bash
 export DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
 dsh plugin --profile web add 'https://github.com/averyjohnkucan-arch/dsh-model-scheduler#v0.2.3'
-dsh plugin --profile web add 'https://github.com/averyjohnkucan-arch/dsh-image-tools#v0.3.6'
+dsh plugin --profile web add 'https://github.com/averyjohnkucan-arch/dsh-image-tools#v0.3.7'
 node "$DSH_HOME/profiles/web/node_modules/dsh-image-tools/scripts/restore.mjs" --models-root "$HOME/Models"
 ```
 
-Replace `"$HOME/Models"` with your existing model folder if you have one. The restore verifies supported existing files and downloads missing files from pinned Hugging Face revisions. Allow about 50 GiB for a fresh download. Repeating the command resumes partial downloads and verifies complete files. It installs the portable Vulkan runtime and makes Qwen Turbo the default for photos and edits and Krea Turbo the default for art. Start Harness after the command reports both models ready.
+Replace `"$HOME/Models"` with your existing model folder if you have one. The restore verifies supported existing files and downloads missing files from pinned Hugging Face revisions. Allow about 50 GiB for a fresh download. Temporary connection failures automatically retry from the saved byte offset. Repeating the command resumes partial downloads and verifies complete files. It installs the portable Vulkan runtime and makes Qwen Turbo the default for photos and edits and Krea Turbo the default for art. Start Harness after the command reports both models ready.
 
 ## Find existing image models
 
