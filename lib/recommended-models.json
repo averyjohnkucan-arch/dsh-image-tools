@@ -310,10 +310,14 @@
       "files": [
         {
           "repo": "AtomicChat/Qwen-Image-2.1-Turbo-GGUF",
-          "revision": "f5996597b053664d0885cfaa0dcc88afb47f92f6",
+          "revision": "278212379210335bffaa6bb9e118833ccadbd823",
           "file": "Qwen-Image-2.1-Turbo-Q8_0.gguf",
-          "sha256": "99f498fb7188be7eac9eb5f345a9e074d30eef3ca235b419e92563e5b48073c4",
-          "size": 7591554784,
+          "sha256": "8d74ae0be534df394ea2d29f04b77f879318c9e0df20a3e208e6bedbf89b4159",
+          "size": 7591577312,
+          "localAlternates": [{
+            "sha256": "99f498fb7188be7eac9eb5f345a9e074d30eef3ca235b419e92563e5b48073c4",
+            "size": 7591554784
+          }],
           "name": "Qwen-Image-2.1-Turbo-Q8_0.gguf",
           "role": "modelPath",
           "target": "Qwen-Image-2.1-Turbo-Q8_0.gguf",

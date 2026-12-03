@@ -1,8 +1,21 @@
 # DSH Image Tools
 
-A standalone Cordis plugin verified on DeepSeek Harness 0.2.2-rc.4. Qwen Image 2.1 provides photographs and multi-image editing. Krea 2 provides artistic generation.
+A standalone Cordis plugin for DeepSeek Harness. Qwen Image 2.1 provides photographs and multi-image editing. Krea 2 provides artistic generation.
 
-Paste `https://github.com/averyjohnkucan-arch/dsh-image-tools` into **Plugins → Add plugin**, enable it, and open **Settings → Image Tools**. The plugin contains adapters and an isolated runtime installer, not model weights. Point it at models you have downloaded.
+Paste `https://github.com/averyjohnkucan-arch/dsh-image-tools` into **Plugins → Add plugin**, enable it, and open **Settings → Image Tools**. The plugin supplies adapters, an isolated runtime installer, and model download links.
+
+## Restore Qwen Turbo and Krea Turbo
+
+With Harness stopped, run the commands below from Bash. Use the same `DSH_HOME` as your Harness installation and enable the Model Scheduler plugin for dedicated GPU use. Python 3 and a compatible Vulkan driver are required.
+
+```bash
+export DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
+dsh plugin --profile web add 'https://github.com/averyjohnkucan-arch/dsh-model-scheduler#v0.2.3'
+dsh plugin --profile web add 'https://github.com/averyjohnkucan-arch/dsh-image-tools#v0.3.6'
+node "$DSH_HOME/profiles/web/node_modules/dsh-image-tools/scripts/restore.mjs" --models-root "$HOME/Models"
+```
+
+Replace `"$HOME/Models"` with your existing model folder if you have one. The restore verifies supported existing files and downloads missing files from pinned Hugging Face revisions. Allow about 50 GiB for a fresh download. Repeating the command resumes partial downloads and verifies complete files. It installs the portable Vulkan runtime and makes Qwen Turbo the default for photos and edits and Krea Turbo the default for art. Start Harness after the command reports both models ready.
 
 ## Find existing image models
 

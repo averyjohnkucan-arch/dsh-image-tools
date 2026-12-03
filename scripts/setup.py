@@ -31,13 +31,24 @@ else:
     run([uv,'pip','install','--python',python,'--index-url','https://download.pytorch.org/whl/cu130','torch==2.14.1','torchvision==0.29.1'])
     run([uv,'pip','install','--python',python,'-r',source/'requirements.txt','git+https://github.com/huggingface/diffusers.git@'+DIFFUSERS,'transformers==5.17.0','accelerate==1.15.0','safetensors==0.8.0'])
     run([python,'-c','import torch; from diffusers import QwenImage21Pipeline; import aiohttp; print("Image runtime imports verified")'])
-# Official pinned sd-cli release for Qwen Turbo GGUF. Validate before extraction.
-sdroot=ROOT/'sdcpp-0518b34'
-asset=('sd-master-0518b34-bin-win-vulkan-x64.zip','c2ab91b33206beba434f739a9131916539a3d6229da153e6e0311013e6308567') if os.name=='nt' else ('sd-master-0518b34-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip','8bc413b3e6307fbefdf985cc562f7db1cc4c68e2dc3dca9d69b66ce98b9cbb5a')
+# Verify the publisher's Vulkan archive. Keep the Ubuntu 24.04 build for older glibc.
+libc, version = platform.libc_ver()
+linux_current = libc == 'glibc' and tuple(int(part) for part in version.split('.') if part.isdigit()) >= (2, 43)
+if os.name == 'nt':
+    release, revision = 'master-1173-95bb623', '95bb623c301d6d7ececcc70c474bec8958afe36f'
+    asset = ('sd-master-95bb623-bin-win-vulkan-x64.zip', '0cd1da6fd75e941f0b7475a626b6dbd194a43f8509fee5faed23fc6faba4c21d')
+elif linux_current:
+    release, revision = 'master-1173-95bb623', '95bb623c301d6d7ececcc70c474bec8958afe36f'
+    asset = ('sd-master-95bb623-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip', '8338d2e3b24091a808519b0fa468896b45faf685f96659357bb435ea47399632')
+else:
+    release, revision = 'master-982-0518b34', '0518b34374761cb82aeda5ad3c2f0686fdad2cec'
+    asset = ('sd-master-0518b34-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip', '8bc413b3e6307fbefdf985cc562f7db1cc4c68e2dc3dca9d69b66ce98b9cbb5a')
+engine_name = 'sdcpp-' + revision[:7]
+sdroot = ROOT / engine_name
 # Versioned installation keeps active executable/library mappings untouched.
 if not (sdroot/'installed.json').exists():
     archive=ROOT/'sd-release.zip'
-    with urllib.request.urlopen('https://github.com/leejet/stable-diffusion.cpp/releases/download/master-982-0518b34/'+asset[0],timeout=120) as response,archive.open('wb') as out:
+    with urllib.request.urlopen('https://github.com/leejet/stable-diffusion.cpp/releases/download/'+release+'/'+asset[0],timeout=120) as response,archive.open('wb') as out:
         while chunk:=response.read(1024*1024):out.write(chunk)
     if hashlib.sha256(archive.read_bytes()).hexdigest()!=asset[1]:raise RuntimeError('sd-cli download checksum mismatch')
     stage=pathlib.Path(tempfile.mkdtemp(prefix='sdcpp-stage-',dir=ROOT))
@@ -46,13 +57,13 @@ if not (sdroot/'installed.json').exists():
         z.extractall(stage)
     archive.unlink()
     (stage/('sd-cli.exe' if os.name=='nt' else 'sd-cli')).chmod(0o700)
-    (stage/'installed.json').write_text(json.dumps({'archiveSha256':asset[1],'revision':'0518b34374761cb82aeda5ad3c2f0686fdad2cec'}))
-    if sdroot.exists():sdroot=ROOT/('sdcpp-0518b34-'+uuid.uuid4().hex)
+    (stage/'installed.json').write_text(json.dumps({'archiveSha256':asset[1],'revision':revision}))
+    if sdroot.exists():sdroot=ROOT/(engine_name+'-'+uuid.uuid4().hex)
     os.replace(stage,sdroot)
 sdcli=sdroot/('sd-cli.exe' if os.name=='nt' else 'sd-cli')
 run([sdcli,'--help'])
 receipt={'nativePython':str(python),'sdExecutable':str(sdcli)}
 if not PORTABLE_ONLY:receipt.update(qwenPython=str(python),comfyPython=str(python),comfySource=str(source))
 (ROOT/'receipt.json').write_text(json.dumps(receipt))
-(ROOT/'provenance.json').write_text(json.dumps({'comfyRepository':'https://github.com/Comfy-Org/ComfyUI','comfyRevision':COMFY,'diffusersRepository':'https://github.com/huggingface/diffusers','diffusersRevision':DIFFUSERS,'torch':'2.14.1','cudaWheel':'cu130','python':'3.12','portableOnly':PORTABLE_ONLY,'uv':UV,'sdRepository':'https://github.com/leejet/stable-diffusion.cpp','sdRevision':'0518b34374761cb82aeda5ad3c2f0686fdad2cec','sdAssetSha256':asset[1]},indent=2))
+(ROOT/'provenance.json').write_text(json.dumps({'comfyRepository':'https://github.com/Comfy-Org/ComfyUI','comfyRevision':COMFY,'diffusersRepository':'https://github.com/huggingface/diffusers','diffusersRevision':DIFFUSERS,'torch':'2.14.1','cudaWheel':'cu130','python':'3.12','portableOnly':PORTABLE_ONLY,'uv':UV,'sdRepository':'https://github.com/leejet/stable-diffusion.cpp','sdRevision':revision,'sdAssetSha256':asset[1]},indent=2))
 print('Image runtime ready',flush=True)

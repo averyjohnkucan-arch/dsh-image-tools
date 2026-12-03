@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdir, mkdtemp, open, readFile, rm, symlink, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, open, readFile, rm, symlink, truncate, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {scanModels} from '../lib/scan-models.js';
@@ -23,6 +23,10 @@ test('recursive image discovery matches a full model and reports broken componen
   const visible = await scanModels(root);
   assert.deepEqual(visible.profiles.map(p=>p.id),[model.id]);
   assert.doesNotThrow(()=>validate({...defaults(),profiles:visible.profiles}));
+  const denoiser = model.files[0];
+  await truncate(visible.profiles[0].modelPath, denoiser.localAlternates[0].size);
+  const existing = await scanModels(root);
+  assert.equal(existing.profiles[0].modelPath, visible.profiles[0].modelPath);
   const component = model.files.at(-1);
   await writeFile(join(root,String(model.files.length-1),'publisher','precision',component.name),'partial');
   const incomplete = await scanModels(root);
