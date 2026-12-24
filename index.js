@@ -5,7 +5,7 @@ const imageSchema={type:'object',additionalProperties:false,properties:{attachme
 export async function apply(ctx,config){
  const runtime=new ImageRuntime(ctx,config.dataDir);await runtime.init();const token=randomBytes(32).toString('hex'),connection={path:'/plugins/dsh-image-tools/action',token};
  ctx.inject(['modelScheduler'],scope=>{scope.effect(()=>{runtime.scheduler=scope.get('modelScheduler');return()=>{runtime.scheduler=null;};});});
- ctx.on('webserver/index-inject',items=>items.push({kind:'global',name:'__DSH_IMAGE_TOOLS__',value:connection}));
+ ctx.on('webserver/index-inject',(items,peer)=>{if(peer&&peer.principal?.kind!=='owner')return;items.push({kind:'global',name:'__DSH_IMAGE_TOOLS__',value:connection});});
  ctx.inject(['connection'],scope=>scope.effect(()=>ctx.webServer.register({kind:'exact',path:'/plugins/dsh-image-tools/connection',handler:async(req,res)=>{res.setHeader('Cache-Control','no-store');if(req.method!=='GET'||req.headers.origin&&req.headers.origin!==ctx.webServer.getOrigin()){res.writeHead(403);res.end();return;}if(!scope.connection.authorizeIndex(req,res))return;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(connection));}})));
  ctx.effect(()=>ctx.webServer.register({kind:'exact',path:connection.path,handler:async(req,res)=>{
   res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');const a=Buffer.from((req.headers.authorization||'').replace(/^Bearer /,'')),b=Buffer.from(token);

@@ -6,7 +6,7 @@
   "license": "MIT",
   "engines": {
     "node": ">=22.19",
-    "dsh": ">=0.2.2-rc.1 <0.3.0-0"
+    "dsh": "*"
   },
   "repository": {
     "type": "git",
@@ -40,10 +40,10 @@
     "test:native": "python3 -B -m unittest discover -s test -p 'test_*.py'"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/schemastery": "~3.19.0",
-    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.1 <0.3.0-0",
-    "@deepseek-ai/dsh-sandbox": ">=0.2.2-rc.1 <0.3.0-0"
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/schemastery": "*",
+    "@deepseek-ai/dsh-tools": "*",
+    "@deepseek-ai/dsh-sandbox": "*"
   },
   "dsh": {
     "bundle": {
