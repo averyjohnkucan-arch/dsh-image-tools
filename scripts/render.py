@@ -1,13 +1,23 @@
 """Private one-job renderer. Model files are read-only; no old Local AI imports."""
 import json,os,pathlib,shutil,socket,subprocess,sys,threading,time,urllib.request
 
-def finish(image,job):
+def finish_one(image,target_path,width,height):
     from PIL import Image,ImageOps
-    size=(job['width'],job['height'])
+    size=(width,height)
     if image.size!=size:image=ImageOps.fit(image,size,method=Image.Resampling.LANCZOS)
-    target=pathlib.Path(job['output']);temp=target.with_suffix('.partial.png')
+    target=pathlib.Path(target_path);temp=target.with_suffix('.partial.png')
     image.save(temp,format='PNG');os.replace(temp,target)
-    print('DSH_IMAGE_RESULT='+json.dumps({'width':size[0],'height':size[1],'path':str(target)}),flush=True)
+    return str(target)
+
+def finish(image,job):
+    saved=finish_one(image,job['output'],job['width'],job['height'])
+    print('DSH_IMAGE_RESULT='+json.dumps({'width':job['width'],'height':job['height'],'path':saved}),flush=True)
+
+def job_prompts_and_outputs(job):
+    prompts=job.get('prompts') or [job['prompt']]
+    outputs=job.get('outputs') or [job['output']]
+    if len(prompts)!=len(outputs):raise ValueError('Mismatched prompts and outputs count.')
+    return prompts,outputs
 
 def qwen(job):
     import torch
@@ -18,16 +28,20 @@ def qwen(job):
     if os.environ.get('DSH_IMAGE_OFFLOAD')=='sequential':pipe.enable_sequential_cpu_offload(gpu_id=job['gpu'])
     else:pipe.enable_model_cpu_offload(gpu_id=job['gpu'])
     pipe.vae.enable_tiling()
-    kwargs=dict(prompt=job['prompt'],negative_prompt=' ',true_cfg_scale=job['profile']['guidance'],width=((job['width']+15)//16)*16,height=((job['height']+15)//16)*16,num_inference_steps=job['steps'],output_resolution=min(512,max(job['width'],job['height'])) if job['profile']['variant']=='turbo' else 1024,generator=torch.Generator(device='cpu').manual_seed(job['seed']))
+    prompts,outputs=job_prompts_and_outputs(job)
+    images=[]
     if job['task']=='edit':
-        images=[]
         for path in job['inputs']:
             with Image.open(path) as image:images.append(ImageOps.exif_transpose(image).convert('RGB'))
-        kwargs['image']=images
     def progress(_pipe,step,_time,values):print(f'Step {step+1}/{job["steps"]}',flush=True);return values
-    kwargs['callback_on_step_end']=progress
-    with torch.inference_mode():result=pipe(**kwargs).images[0]
-    finish(result,job)
+    saved=[]
+    for idx,(prompt,out_path) in enumerate(zip(prompts,outputs)):
+        if len(prompts)>1:print(f'DSH_IMAGE_ITEM={idx+1}/{len(prompts)}',flush=True)
+        kwargs=dict(prompt=prompt,negative_prompt=' ',true_cfg_scale=job['profile']['guidance'],width=((job['width']+15)//16)*16,height=((job['height']+15)//16)*16,num_inference_steps=job['steps'],output_resolution=min(512,max(job['width'],job['height'])) if job['profile']['variant']=='turbo' else 1024,generator=torch.Generator(device='cpu').manual_seed((job['seed']+idx)%2147483647),callback_on_step_end=progress)
+        if job['task']=='edit':kwargs['image']=images
+        with torch.inference_mode():result=pipe(**kwargs).images[0]
+        saved.append(finish_one(result,out_path,job['width'],job['height']))
+    print('DSH_IMAGE_RESULT='+json.dumps({'width':job['width'],'height':job['height'],'path':saved[0],'paths':saved}),flush=True)
 
 # Official Qwen Turbo checkpoint sample_sigmas, with the terminal zero.
 QWEN_TURBO_SIGMAS='1.0,0.978453,0.95418,0.926626,0.89508,0.845148,0.704534,0.414568,0.0'
@@ -47,13 +61,18 @@ def sdcpp_device(job):
         if len(found)>1:raise RuntimeError('Several identical GPU devices detected; set the SD device explicitly in Image Tools settings.')
     raise RuntimeError('Could not match the selected NVIDIA GPU to sd-cli. Choose an explicit CUDA/Vulkan SD device in Image Tools settings.')
 
-def sdcpp_args(job,device):
-    p=job['profile'];output=str(pathlib.Path(job['directory'])/'native.png')
+def sdcpp_args(job,device,prompt=None,seed=None,output=None,batch_count=1):
+    p=job['profile']
+    use_prompt=job['prompt'] if prompt is None else prompt
+    use_seed=job['seed'] if seed is None else seed
+    if output is None:
+        output=str(pathlib.Path(job['directory'])/('native_%03d.png' if batch_count>1 else 'native.png'))
     args=[job['sdExecutable'],'--diffusion-model',p['modelPath'],'--llm',p['textEncoderPath'],'--vae',p['vaePath'],
           '--backend',device,'--diffusion-fa',
           '--sampling-method','euler','--steps',str(job['steps']),'--cfg-scale',str(1+p['guidance'] if p['backend']=='krea-sdcpp' else p['guidance']),
           '-W',str(((job['width']+15)//16)*16),'-H',str(((job['height']+15)//16)*16),
-          '--seed',str(job['seed']),'-p',job['prompt'],'-o',output]
+          '--seed',str(use_seed),'-p',use_prompt,'-o',output]
+    if batch_count>1:args+=['-b',str(batch_count),'--output-begin-idx','0']
     if p.get('nativeVaeTiling',True):args+=['--vae-tiling']
     placement=p.get('nativeWeights','offload')
     if placement=='offload':args+=['--offload-to-cpu']
@@ -80,10 +99,28 @@ def native_command(job,args):
 
 def sdcpp(job):
     from PIL import Image
-    args,output=sdcpp_args(job,sdcpp_device(job))
-    args=native_command(job,args)
-    subprocess.run(args,check=True,cwd=job['directory'])
-    with Image.open(output) as image:finish(image.copy(),job)
+    device=sdcpp_device(job)
+    prompts,outputs=job_prompts_and_outputs(job)
+    root=pathlib.Path(job['directory'])
+    saved=[]
+    if len(prompts)>1 and len(set(prompts))==1:
+        args,_=sdcpp_args(job,device,prompt=prompts[0],seed=job['seed'],batch_count=len(prompts))
+        args=native_command(job,args)
+        subprocess.run(args,check=True,cwd=job['directory'])
+        for idx,out_path in enumerate(outputs):
+            candidates=[root/f'native_{idx:03d}.png',root/f'native_{idx}.png',root/f'native_{idx+1:03d}.png',root/f'native_{idx+1}.png']
+            found=next((c for c in candidates if c.is_file()),None)
+            if not found:raise RuntimeError(f'Expected batch output {idx} from sd-cli was not created.')
+            with Image.open(found) as image:saved.append(finish_one(image.copy(),out_path,job['width'],job['height']))
+    else:
+        for idx,(prompt,out_path) in enumerate(zip(prompts,outputs)):
+            if len(prompts)>1:print(f'DSH_IMAGE_ITEM={idx+1}/{len(prompts)}',flush=True)
+            native_out=str(root/(f'native_{idx}.png' if len(prompts)>1 else 'native.png'))
+            args,out_file=sdcpp_args(job,device,prompt=prompt,seed=(job['seed']+idx)%2147483647,output=native_out,batch_count=1)
+            args=native_command(job,args)
+            subprocess.run(args,check=True,cwd=job['directory'])
+            with Image.open(out_file) as image:saved.append(finish_one(image.copy(),out_path,job['width'],job['height']))
+    print('DSH_IMAGE_RESULT='+json.dumps({'width':job['width'],'height':job['height'],'path':saved[0],'paths':saved}),flush=True)
 
 def comfy(job):
     from PIL import Image
@@ -111,34 +148,41 @@ def comfy(job):
         while not ready.wait(.2):
             if child.poll() is not None:raise RuntimeError('ComfyUI stopped before binding its private server')
             if time.monotonic()>deadline:raise RuntimeError('ComfyUI startup timed out')
-        graph={
-          '1':{'class_type':'UNETLoader','inputs':{'unet_name':pathlib.Path(profile['modelPath']).name,'weight_dtype':'default'}},
-          '2':{'class_type':'CLIPLoader','inputs':{'clip_name':pathlib.Path(profile['textEncoderPath']).name,'type':'krea2','device':'default'}},
-          '3':{'class_type':'VAELoader','inputs':{'vae_name':pathlib.Path(profile['vaePath']).name}},
-          '4':{'class_type':'CLIPTextEncode','inputs':{'text':job['prompt'],'clip':['2',0]}},
-          '5':{'class_type':'CLIPTextEncode','inputs':{'text':'','clip':['2',0]}},
-          '6':{'class_type':'EmptySD3LatentImage','inputs':{'width':((job['width']+15)//16)*16,'height':((job['height']+15)//16)*16,'batch_size':1}},
-          '7':{'class_type':'KSampler','inputs':{'model':['1',0],'positive':['4',0],'negative':['5',0],'latent_image':['6',0],'seed':job['seed'],'steps':job['steps'],'cfg':1+profile['guidance'],'sampler_name':'euler','scheduler':'simple','denoise':1.0}},
-          '8':{'class_type':'VAEDecode','inputs':{'samples':['7',0],'vae':['3',0]}},
-          '9':{'class_type':'SaveImage','inputs':{'images':['8',0],'filename_prefix':'image'}}}
-        if profile['guidance']==0:graph['5']={'class_type':'ConditioningZeroOut','inputs':{'conditioning':['4',0]}}
-        response=api('/prompt',{'prompt':graph,'client_id':job['id']})
-        if response.get('node_errors') or not response.get('prompt_id'):raise RuntimeError('ComfyUI rejected the image workflow: '+json.dumps(response))
-        prompt_id=response['prompt_id'];deadline=time.monotonic()+job['timeoutMs']/1000
-        while time.monotonic()<deadline:
-            if child.poll() is not None:raise RuntimeError('ComfyUI exited during generation')
-            history=api('/history/'+prompt_id).get(prompt_id)
-            if history:
-                status=history.get('status',{})
-                if status.get('status_str')=='error':raise RuntimeError('ComfyUI generation failed: '+json.dumps(status.get('messages',[]))[-5000:])
-                images=history.get('outputs',{}).get('9',{}).get('images',[])
-                if images:
-                    file=images[0];name=file['filename']
-                    if pathlib.Path(name).name!=name or file.get('subfolder','') or file.get('type')!='output':raise RuntimeError('Unexpected image output location')
-                    with Image.open(rendered/name) as image:finish(image.copy(),job)
-                    return
-            time.sleep(.5)
-        raise RuntimeError('Image generation timed out')
+        prompts,outputs=job_prompts_and_outputs(job)
+        saved=[]
+        for idx,(prompt,out_path) in enumerate(zip(prompts,outputs)):
+            if len(prompts)>1:print(f'DSH_IMAGE_ITEM={idx+1}/{len(prompts)}',flush=True)
+            graph={
+              '1':{'class_type':'UNETLoader','inputs':{'unet_name':pathlib.Path(profile['modelPath']).name,'weight_dtype':'default'}},
+              '2':{'class_type':'CLIPLoader','inputs':{'clip_name':pathlib.Path(profile['textEncoderPath']).name,'type':'krea2','device':'default'}},
+              '3':{'class_type':'VAELoader','inputs':{'vae_name':pathlib.Path(profile['vaePath']).name}},
+              '4':{'class_type':'CLIPTextEncode','inputs':{'text':prompt,'clip':['2',0]}},
+              '5':{'class_type':'CLIPTextEncode','inputs':{'text':'','clip':['2',0]}},
+              '6':{'class_type':'EmptySD3LatentImage','inputs':{'width':((job['width']+15)//16)*16,'height':((job['height']+15)//16)*16,'batch_size':1}},
+              '7':{'class_type':'KSampler','inputs':{'model':['1',0],'positive':['4',0],'negative':['5',0],'latent_image':['6',0],'seed':(job['seed']+idx)%2147483647,'steps':job['steps'],'cfg':1+profile['guidance'],'sampler_name':'euler','scheduler':'simple','denoise':1.0}},
+              '8':{'class_type':'VAEDecode','inputs':{'samples':['7',0],'vae':['3',0]}},
+              '9':{'class_type':'SaveImage','inputs':{'images':['8',0],'filename_prefix':f'image_{idx}'}}}
+            if profile['guidance']==0:graph['5']={'class_type':'ConditioningZeroOut','inputs':{'conditioning':['4',0]}}
+            response=api('/prompt',{'prompt':graph,'client_id':job['id']})
+            if response.get('node_errors') or not response.get('prompt_id'):raise RuntimeError('ComfyUI rejected the image workflow: '+json.dumps(response))
+            prompt_id=response['prompt_id'];deadline=time.monotonic()+job['timeoutMs']/1000
+            done=False
+            while time.monotonic()<deadline:
+                if child.poll() is not None:raise RuntimeError('ComfyUI exited during generation')
+                history=api('/history/'+prompt_id).get(prompt_id)
+                if history:
+                    status=history.get('status',{})
+                    if status.get('status_str')=='error':raise RuntimeError('ComfyUI generation failed: '+json.dumps(status.get('messages',[]))[-5000:])
+                    images=history.get('outputs',{}).get('9',{}).get('images',[])
+                    if images:
+                        file=images[0];name=file['filename']
+                        if pathlib.Path(name).name!=name or file.get('subfolder','') or file.get('type')!='output':raise RuntimeError('Unexpected image output location')
+                        with Image.open(rendered/name) as image:saved.append(finish_one(image.copy(),out_path,job['width'],job['height']))
+                        done=True
+                        break
+                time.sleep(.5)
+            if not done:raise RuntimeError('Image generation timed out')
+        print('DSH_IMAGE_RESULT='+json.dumps({'width':job['width'],'height':job['height'],'path':saved[0],'paths':saved}),flush=True)
     finally:
         if child.poll() is None:
             child.terminate()

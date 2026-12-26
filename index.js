@@ -15,9 +15,11 @@ export async function apply(ctx,config){
    res.end(JSON.stringify({result}));}catch(e){res.writeHead(400);res.end(JSON.stringify({error:e.message}));}
  }}));
  const parameters={
-  prompt:{type:'string',required:true,description:'Describe the desired image in plain language. For a photo, name the subject, setting, framing and light when useful. For art, name the medium or visual style and the composition. For an edit, say what should change and what must stay the same. Identify multiple input images by their order. Preserve requested exact text in quotes and keep the user’s stated constraints.'},
-  mode:{type:'string',enum:['photo','art'],default:'photo',description:'Choose photo for photographs and realistic scenes (Qwen Turbo), or art for illustrations, stylized graphics, and concept art (Krea Turbo). Follow the user’s model or style preference. Defaults to photo. Use photo with image_ids for editing or image references.'},
-  image_ids:{type:'array',items:{type:'string'},description:'For a Qwen edit or reference, pass 1–10 complete conversation image attachment IDs in input order and choose photo. Omit for a new image from text.'},
+  prompt:{type:'string',description:'Describe the desired image in plain language. Omit when passing prompts. For a photo, name the subject, setting, framing and light when useful. For art, name the medium or visual style and the composition. For an edit, say what should change and what must stay the same. Identify multiple input images by their order. Preserve requested exact text in quotes and keep the user’s stated constraints.'},
+  prompts:{type:'array',items:{type:'string'},description:'Optional array of 1–8 distinct image prompts to render in ONE single tool call (and one GPU handoff). Omit prompt when passing prompts.'},
+  count:{type:'integer',description:'Optional number of variations (1–8, default 1) to generate from a single prompt in ONE single tool call (and one GPU handoff). Omit when using prompts.'},
+  mode:{type:'string',enum:['photo','art','edit'],default:'photo',description:'Choose photo for photographs and realistic scenes (Qwen Turbo), art for illustrations, cartoons, stylized graphics, and concept art (Krea Turbo), or edit to edit or combine attached conversation images (Qwen Turbo). Defaults to photo.'},
+  image_ids:{type:'array',items:{type:'string'},description:'For an image edit or reference, pass 1–10 complete conversation image attachment IDs in input order (or omit with mode="edit" to automatically use the latest attached images).'},
   size:{type:'string',enum:['Square256','Square512','Square1024','SD','HD','2K','4K','8K','square-256','square-512','square-1024','720p-landscape','720p-portrait','1080p-landscape','1080p-portrait','4k-landscape','4k-portrait','8k-landscape','8k-portrait'],description:'Defaults to Square512. HD and larger sizes require an explicit user request and confirm_large=true.'},
   orientation:{type:'string',enum:['landscape','portrait'],description:'Optional orientation for nonsquare presets.'},
   width:{type:'integer',description:'Custom width in pixels. Supply height too and omit size.'},
@@ -26,23 +28,25 @@ export async function apply(ctx,config){
   seed:{type:'integer',description:'Optional seed for a repeatable render.'},
   execution:{type:'string',enum:['auto','gpu','igpu','cpu'],description:'Optional device override. Omit to use the saved device policy.'},
  };
- const output={schema:{type:'object',additionalProperties:false,properties:{data:{type:'string',required:true},image:imageSchema}},render:(_args,value)=>[{type:'text',text:value.data},...(value.image?[{type:'image',attachment:value.image}]:[])]};
+ const output={schema:{type:'object',additionalProperties:false,properties:{data:{type:'string',required:true},image:imageSchema,images:{type:'array',items:imageSchema}}},render:(_args,value)=>[{type:'text',text:value.data},...((value.images?.length?value.images:value.image?[value.image]:[]).map(attachment=>({type:'image',attachment})))]};
  const tool=defineTool({
   name:'create_image',
-  description:'Create a new local image or edit conversation images. Choose photo for Qwen Image 2.1 Turbo or art for Krea 2 Turbo. Photo is the default. To edit or reference an image, choose photo and pass its attachment ID.',
+  description:'Create 1–8 new local images or edit conversation images in a single tool call (sharing one GPU handoff). Choose photo for photographs/realistic scenes (Qwen Turbo), art for illustrations, cartoons, and stylized graphics (Krea Turbo), or edit to modify/combine attached conversation images (Qwen Turbo). When the user asks for multiple images or variations (e.g. "make 4 pictures"), pass count (1–8) for variations of one prompt or prompts (array of 1–8 distinct prompts) in ONE single call instead of making separate calls.',
   parameters,output,timeoutMs:14400000,isConcurrencySafe:()=>false,
   presentCall:args=>({card:'generic',title:'Create image',kind:'other',rawInput:args}),
   async execute(args,exec){
    if(!exec.agent)throw Error('Use an active conversation for image generation.');
-   const {mode='photo',prompt,image_ids,size,orientation,width,height,confirm_large,seed,execution}=args;
-   let action=mode==='art'?'generate_art':'generate_photograph';
+   const {mode='photo',prompt,prompts,count,image_ids,size,orientation,width,height,confirm_large,seed,execution}=args;
+   let action=mode==='art'?'generate_art':mode==='edit'?'edit_image':'generate_photograph';
    if(image_ids?.length){
-    if(mode==='art')throw Error('Choose photo to edit or reference images with Qwen Turbo.');
+    if(mode==='art')throw Error('Choose photo or edit to edit or reference images with Qwen Turbo.');
     action='edit_image';
    }
-   const result=await runtime.action(action,{action,prompt,image_ids,size,orientation,width,height,confirm_large,seed,execution,quality:'fast_normal_quality'},exec);
-   const {image,...data}=result;
-   return {data:JSON.stringify({...data,action})+(image?'\nDisplay the finished image with Markdown: ![Image](<'+data.path+'>).':''),...(image?{image}:{})};
+   const result=await runtime.action(action,{action,prompt,prompts,count,image_ids,size,orientation,width,height,confirm_large,seed,execution,quality:'fast_normal_quality'},exec);
+   const {image,images,...data}=result;
+   const paths=data.paths?.length?data.paths:(data.path?[data.path]:[]);
+   const markdownHint=paths.length>1?'\nDisplay the finished images with Markdown:\n'+paths.map((p,i)=>`![Image ${i+1}](<${p}>)`).join('\n'):image?'\nDisplay the finished image with Markdown: ![Image](<'+data.path+'>).':'';
+   return {data:JSON.stringify({...data,action})+markdownHint,...(image?{image}:{}),...(images?.length>1?{images}:{})};
   },
  });
  ctx.effect(()=>ctx.tools.register(tool));

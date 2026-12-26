@@ -29,3 +29,16 @@ test('native memory settings migrate safely and reject invalid budgets or placem
  for(const bad of [-1,Infinity,NaN,'23']){edited.profiles[0].nativeVramGiB=bad;assert.throws(()=>validate(edited),/memory policy/);}
  edited.profiles[0].nativeVramGiB=0;edited.profiles[0].nativeWeights='arbitrary';assert.throws(()=>validate(edited),/memory policy/);
 });
+
+test('multi-image batch requests validate count and prompts (1..8) cleanly',()=>{
+ const cfg=config();
+ const byCount=request({action:'generate_art',prompt:'cute dino',count:4},cfg);
+ assert.equal(byCount.count,4);assert.equal(byCount.batchMode,'count');assert.deepEqual(byCount.prompts,['cute dino','cute dino','cute dino','cute dino']);
+ const byPrompts=request({action:'generate_art',prompts:['dino 1','dino 2','dino 3','dino 4']},cfg);
+ assert.equal(byPrompts.count,4);assert.equal(byPrompts.batchMode,'prompts');assert.equal(byPrompts.prompt,'dino 1');
+ assert.throws(()=>request({action:'generate_art',prompt:'dino',count:9},cfg),/between 1 and 8/);
+ assert.throws(()=>request({action:'generate_art',prompt:'dino',count:0},cfg),/between 1 and 8/);
+ assert.throws(()=>request({action:'generate_art',prompts:[]},cfg),/between 1 and 8/);
+ assert.throws(()=>request({action:'generate_art',prompts:['a','b'],count:4},cfg),/not both/);
+ assert.throws(()=>request({action:'generate_art',prompts:['ok','   ']},cfg),/1–12,000/);
+});

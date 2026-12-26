@@ -89,3 +89,10 @@ test('all direct image tools show loading immediately and live percent while col
   assert.ok(!JSON.stringify(f.render(view,{...props,phase:'result',block:{content:[]}})).includes('| ~47%'));
  }
 });
+
+test('multi-image batch tool result renders all four attachments cleanly',async()=>{
+ const f=await fixture(),view=f.entries.find(x=>x.entry.key==='create_image').component;
+ const imgs=[1,2,3,4].map(n=>({attachmentId:'sha256:'+String(n).repeat(64),mediaType:'image/png',bytes:100+n,width:512,height:512,name:`generated-image-${n}.png`}));
+ const tree=f.render(view,{phase:'result',block:{call:{argsRaw:'{"prompt":"dino","count":4,"mode":"art"}'},content:[{type:'text',text:'{"action":"generate_art","count":4}'},...imgs.map(attachment=>({type:'image',attachment}))],isError:false},loadImage:async()=>'blob:preview'});
+ assert.equal(nodes(tree).filter(x=>typeof x.type==='function').length,4);
+});

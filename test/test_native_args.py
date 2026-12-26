@@ -91,4 +91,10 @@ class NativeArguments(unittest.TestCase):
         self.assertEqual([args[i+1] for i,v in enumerate(args) if v=='-r'], job['inputs'])
         self.assertEqual(args[args.index('--llm_vision')+1], '/models/projector.gguf')
 
+    def test_batch_count_passes_sd_cli_batch_flags(self):
+        args, out = renderer.sdcpp_args(self.job(), 'Vulkan1', batch_count=4)
+        self.assertEqual(args[args.index('-b')+1], '4')
+        self.assertEqual(args[args.index('--output-begin-idx')+1], '0')
+        self.assertTrue(out.endswith('native_%03d.png'))
+
 if __name__=='__main__': unittest.main()
