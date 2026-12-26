@@ -9,10 +9,10 @@ importers:
   .:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ~4.1.0
+        specifier: '*'
         version: 4.1.0
       '@deepseek-ai/schemastery':
-        specifier: ~3.19.0
+        specifier: '*'
         version: 3.19.0
     devDependencies:
       '@deepseek-ai/dsh-sandbox':
