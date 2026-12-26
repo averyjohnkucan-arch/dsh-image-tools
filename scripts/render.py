@@ -65,6 +65,11 @@ def sdcpp_args(job,device,prompt=None,seed=None,output=None,batch_count=1):
     p=job['profile']
     use_prompt=job['prompt'] if prompt is None else prompt
     use_seed=job['seed'] if seed is None else seed
+    lora_path=p.get('loraPath') or ''
+    if lora_path:
+        lora_file=pathlib.Path(lora_path)
+        lora_scale=float(p.get('loraScale',1.0))
+        use_prompt=f'{use_prompt} <lora:{lora_file.stem}:{lora_scale:g}>'
     if output is None:
         output=str(pathlib.Path(job['directory'])/('native_%03d.png' if batch_count>1 else 'native.png'))
     args=[job['sdExecutable'],'--diffusion-model',p['modelPath'],'--llm',p['textEncoderPath'],'--vae',p['vaePath'],
@@ -72,6 +77,7 @@ def sdcpp_args(job,device,prompt=None,seed=None,output=None,batch_count=1):
           '--sampling-method','euler','--steps',str(job['steps']),'--cfg-scale',str(1+p['guidance'] if p['backend']=='krea-sdcpp' else p['guidance']),
           '-W',str(((job['width']+15)//16)*16),'-H',str(((job['height']+15)//16)*16),
           '--seed',str(use_seed),'-p',use_prompt,'-o',output]
+    if lora_path:args+=['--lora-model-dir',str(pathlib.Path(lora_path).parent)]
     if batch_count>1:args+=['-b',str(batch_count),'--output-begin-idx','0']
     if p.get('nativeVaeTiling',True):args+=['--vae-tiling']
     placement=p.get('nativeWeights','offload')

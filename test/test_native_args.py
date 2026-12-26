@@ -97,4 +97,10 @@ class NativeArguments(unittest.TestCase):
         self.assertEqual(args[args.index('--output-begin-idx')+1], '0')
         self.assertTrue(out.endswith('native_%03d.png'))
 
+    def test_lora_path_and_scale_appends_lora_dir_and_prompt_tag(self):
+        job=self.job();job['profile'].update(loraPath='/models/loras/omni-8step.safetensors', loraScale=0.85)
+        args, _ = renderer.sdcpp_args(job, 'CUDA0')
+        self.assertEqual(args[args.index('--lora-model-dir')+1], '/models/loras')
+        self.assertIn('<lora:omni-8step:0.85>', args[args.index('-p')+1])
+
 if __name__=='__main__': unittest.main()
